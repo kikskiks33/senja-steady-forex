@@ -26,6 +26,7 @@ import math
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -74,6 +75,11 @@ def http_json(url: str, payload=None, auth: bool = False):
                                          method="POST" if data else "GET")
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.load(resp)
+        except urllib.error.HTTPError as exc:
+            # A refusal body says why (session_closed, margin, ...). It is
+            # an answer, not a transient fault, so do not retry it.
+            body = exc.read().decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(f"HTTP {exc.code}: {body}") from exc
         except Exception as exc:  # chunked reads and 5xx both happen; retry
             last = exc
             time.sleep(2 * (attempt + 1))
@@ -156,6 +162,10 @@ def usd_per_unit(symbol: str, prices: dict) -> float:
 def session_mode(now: datetime) -> str:
     """'trade', 'flat' (targets zero), or 'closed' (place nothing)."""
     ts = now.timestamp()
+    # Ordinary weekend: Friday 17:00 ET to Sunday 17:00 ET.
+    if now.weekday() == 5 or (now.weekday() == 4 and now.hour >= 22) \
+            or (now.weekday() == 6 and now.hour < 22):
+        return "closed"
     # New Year closure: Thu Dec 31 17:00 ET to Sun Jan 3 17:00 ET.
     if datetime(2026, 12, 31, 22, tzinfo=timezone.utc).timestamp() <= ts < \
        datetime(2027, 1, 3, 22, tzinfo=timezone.utc).timestamp():
